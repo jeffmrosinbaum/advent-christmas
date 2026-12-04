@@ -388,7 +388,7 @@
   function loadArt(list) {
     var img = $('.art-img'); if (!img) return;
     var i = 0;
-    img.onload = function () { img.hidden = false; $('.stage').classList.add('has-art'); };
+    img.onload = function () { img.hidden = false; var st = $('.stage'); if (st) st.classList.add('has-art'); };
     img.onerror = function () { i++; if (i < list.length) img.src = list[i]; };
     if (list.length) img.src = list[0];
   }
