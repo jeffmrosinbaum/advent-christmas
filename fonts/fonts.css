@@ -1,0 +1,5 @@
+/* Bundled fonts, Latin subset. Andika: SIL Open Font License 1.1 (OFL-andika.txt). Mountains of Christmas: Apache License 2.0 (LICENSE-Apache2-mountainsofchristmas.txt). */
+@font-face { font-family: 'Andika'; font-style: italic; font-weight: 400; font-display: swap; src: url('Andika-400-italic.woff2') format('woff2'); }
+@font-face { font-family: 'Andika'; font-style: normal; font-weight: 400; font-display: swap; src: url('Andika-400.woff2') format('woff2'); }
+@font-face { font-family: 'Andika'; font-style: normal; font-weight: 700; font-display: swap; src: url('Andika-700.woff2') format('woff2'); }
+@font-face { font-family: 'Mountains of Christmas'; font-style: normal; font-weight: 700; font-display: swap; src: url('MountainsofChristmas-700.woff2') format('woff2'); }
