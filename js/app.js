@@ -61,7 +61,7 @@
     Sync.track(Object.assign({
       type: type, deviceId: state.deviceId, profileId: p.id,
       teacher: p.teacher, student: studentName(p), verified: !!p.verified, grade: p.grade, level: p.level,
-      adventure: adv ? (p.adventure + ': ' + adv.title) : (p.level === 'grade34' ? 'coming soon' : ''),
+      adventure: adv ? (p.adventure + ': ' + adv.title) : 'coming soon',
       preview: PREVIEW
     }, extra || {}));
     updateSyncBadge();
@@ -295,7 +295,7 @@
   function showDays() {
     Narration.stop();
     var p = activeProfile(); if (!p) return showWho();
-    if (p.level === 'grade34' || !adventureOf(p)) return showComingSoon(p);
+    if (!adventureOf(p)) return showComingSoon(p);
     var adv = adventureOf(p);
     var cards = adv.days.map(function (d) {
       var dp = dayProg(p, d.n), open = dateUnlocked(d.n);

@@ -22,7 +22,7 @@ window.APP_CONFIG = {
   NAME_VOICE: 'device',
 
   /* Which adventures are finished (pictures + narration) and can be handed out. Others are never assigned. */
-  READY_ADVENTURES: { k1: [1, 2], grade2: [1, 2] },   // add k1: [1, 2] and grade2: [1, 2] as those finish
+  READY_ADVENTURES: { k1: [1, 2], grade2: [1, 2], grade34: [1, 2] },   // add k1: [1, 2] and grade2: [1, 2] as those finish
 
   /* Optional AI answer matching (not set up yet). Leave ''. */
   AI_MATCH_ENDPOINT: '',

@@ -1,18 +1,57 @@
 /* How the child's typed name is spoken inside the pre-recorded story narration.
    Kids type their own names, so no fixed set of clips covers everyone. Order of tries:
-     1. Name bank: a pre-recorded clip in the story voice (audio/names/<name>.mp3, list in audio/names/index.js,
-        ~2,000 common first names). If a "sounds like" spelling is set and IS in the bank, that clip is used.
+     1. Name bank (~2,000 common first names, list in audio/names/index.js): pre-recorded in the story voice, 6 clips per name,
+        one for each way a name sits in a sentence (cut out of real sentences so the pitch and rhythm match the story):
+          mc mid-sentence, more words follow   mf mid-sentence, ends the sentence
+          ac starts a sentence, more follow    af starts and ends a sentence ("Maya!")
+          ms possessive mid-sentence           as possessive at the start of a sentence
+        Privacy: the clips are packed into 64 shared files (audio/names/s00.bin .. s63.bin, ~30 names each). The app downloads the
+        whole file the name is in and cuts the clip out on the device, so the web server only ever sees a file number shared by ~30
+        names, never the name itself. If a "sounds like" spelling is set and IS in the bank, that clip is used.
      2. APP_CONFIG.NAME_VOICE === 'kokoro': make the clip on this device with the same story voice
         (vendor/kokoro, ~115 MB one-time download, needs the app on a web address, not file://). Cached per reader.
      3. Device voice (the tablet's own speech voice) says the name or the "sounds like" spelling.
    Nothing is sent to any server: the name never leaves the device. */
 (function (root) {
   'use strict';
-  var BANK = null, kokoroP = null, mem = {};
+  var BANK = null, kokoroP = null, mem = {}, shardP = {}, clipUrls = {};
+  var CTXS = ['mc', 'mf', 'ac', 'af', 'ms', 'as'];
+  // if a name's clip for one context is missing, the nearest kind is used instead
+  var NEAR = { mc: ['mf', 'ac', 'af'], mf: ['mc', 'af', 'ac'], ac: ['af', 'mc', 'mf'], af: ['ac', 'mf', 'mc'], ms: ['as'], as: ['ms'] };
   function slug(s) { return String(s || '').toLowerCase().replace(/[^a-z]/g, ''); }
   function bank() {
-    if (!BANK) { BANK = {}; (root.NAME_BANK || []).forEach(function (n) { BANK[n] = 1; }); }
+    if (!BANK) {
+      var nb = root.NAME_BANK || [];
+      BANK = { names: {}, v2: !Array.isArray(nb) && nb.v === 2 ? nb : null };
+      if (BANK.v2) { Object.keys(nb.names).forEach(function (n) { BANK.names[n] = 1; }); }
+      else nb.forEach(function (n) { BANK.names[n] = 1; });
+    }
     return BANK;
+  }
+  function shardUrl(i) { return 'audio/names/s' + (i < 10 ? '0' : '') + i + '.bin'; }
+  function fetchShard(i) {
+    if (shardP[i]) return shardP[i];
+    shardP[i] = new Promise(function (res, rej) {
+      var url = shardUrl(i);
+      if (root.fetch && !/^file:/.test(location.protocol)) root.fetch(url).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then(res, rej);
+      else { var x = new XMLHttpRequest(); x.open('GET', url); x.responseType = 'arraybuffer'; x.onload = function () { x.response && (x.status === 200 || x.status === 0) ? res(x.response) : rej(new Error('XHR')); }; x.onerror = rej; x.send(); }
+    });
+    shardP[i].catch(function () { delete shardP[i]; });
+    return shardP[i];
+  }
+  /* Promise of a blob: URL for the bank clip of `key` (slug) in context ctx (poss handled by the caller) */
+  function bankClip(key, ctx) {
+    var b = bank().v2, ent = b.names[key], sh = ent[0], pos = ent[1], sizes = b.sizes[sh];
+    var tries = [ctx].concat(NEAR[ctx] || []), ci = -1;
+    for (var t = 0; t < tries.length; t++) { var c = CTXS.indexOf(tries[t]); if (c >= 0 && sizes[pos * 6 + c] > 0) { ci = c; break; } }
+    if (ci < 0) return Promise.reject(new Error('no clip'));
+    var ck = key + '.' + CTXS[ci];
+    if (clipUrls[ck]) return Promise.resolve(clipUrls[ck]);
+    var off = 0; for (var k = 0; k < pos * 6 + ci; k++) off += sizes[k];
+    return fetchShard(sh).then(function (ab) {
+      var blob = new Blob([ab.slice(off, off + sizes[pos * 6 + ci])], { type: 'audio/mpeg' });
+      return (clipUrls[ck] = URL.createObjectURL(blob));
+    });
   }
   function spokenText(name, sayAs) { return (sayAs && sayAs.trim()) || name; }
 
@@ -71,33 +110,39 @@
     });
   }
 
-  /* Resolve how to say the name. poss = true for "Maya's".
+  /* Resolve how to say the name. poss = true for "Maya's"; ctx = how the name sits in the sentence (see top; default: mid-sentence).
      Returns a Promise of {url: '...'} (play as audio) or {speak: 'text'} (device voice). */
-  function resolve(name, sayAs, poss) {
+  function resolve(name, sayAs, poss, ctx) {
     var cfg = root.APP_CONFIG || {}, b = bank();
-    var said = spokenText(name, sayAs), suffix = poss ? '_s' : '';
-    var key = slug(said);
-    if (b[key] && /^[A-Za-z\u00C0-\u024F' -]+$/.test(said)) return Promise.resolve({ url: 'audio/names/' + key + suffix + '.mp3', how: 'bank' });
+    var said = spokenText(name, sayAs), key = slug(said);
+    ctx = ctx || (poss ? 'ms' : 'mf');
+    if (poss && ctx[1] !== 's') ctx = ctx[0] + 's';
+    if (!poss && ctx[1] === 's') ctx = ctx[0] + 'c';
     var text = said + (poss ? '\u2019s' : '');
-    if (cfg.NAME_VOICE === 'kokoro') {
-      return kokoroClip(text).then(function (u) { return { url: u, how: 'kokoro' }; }, function () { return { speak: text, how: 'device' }; });
+    function notBank() {
+      if (cfg.NAME_VOICE === 'kokoro') return kokoroClip(text).then(function (u) { return { url: u, how: 'kokoro' }; }, function () { return { speak: text, how: 'device' }; });
+      return Promise.resolve({ speak: text, how: 'device' });
     }
-    return Promise.resolve({ speak: text, how: 'device' });
+    if (b.names[key] && /^[A-Za-z\u00C0-\u024F' -]+$/.test(said)) {
+      if (!b.v2) return Promise.resolve({ url: 'audio/names/' + key + (poss ? '_s' : '') + '.mp3', how: 'bank' });   // old single-clip bank
+      return bankClip(key, ctx).then(function (u) { return { url: u, how: 'bank' }; }, function () { return { speak: text, how: 'device' }; });
+    }
+    return notBank();
   }
   /* Is a same-voice clip ready right now without waiting? (used to decide whether to start the model download early) */
   function warmUp(name, sayAs) {
-    var cfg = root.APP_CONFIG || {};
+    var cfg = root.APP_CONFIG || {}, b = bank(), key = slug(spokenText(name, sayAs));
+    if (b.names[key]) { if (b.v2) fetchShard(b.v2.names[key][0]).catch(function () {}); return; }   // start the download early
     if (cfg.NAME_VOICE !== 'kokoro') return;
-    if (bank()[slug(spokenText(name, sayAs))]) return;
     kokoroClip(spokenText(name, sayAs)).catch(function () {});
     kokoroClip(spokenText(name, sayAs) + '\u2019s').catch(function () {});
   }
   /* "Hear it" button: say just the name. */
   function preview(name, sayAs, done) {
-    resolve(name, sayAs, false).then(function (r) {
+    resolve(name, sayAs, false, 'mf').then(function (r) {
       if (r.url) { var a = new Audio(r.url); a.onended = function () { if (done) done(r.how); }; a.onerror = function () { speakDevice(spokenText(name, sayAs)); if (done) done('device'); }; a.play().catch(function () { speakDevice(spokenText(name, sayAs)); }); }
       else { speakDevice(r.speak, function () { if (done) done(r.how); }); }
     });
   }
-  root.NameVoice = { resolve: resolve, preview: preview, speakDevice: speakDevice, warmUp: warmUp, inBank: function (n) { return !!bank()[slug(n)]; } };
+  root.NameVoice = { resolve: resolve, preview: preview, speakDevice: speakDevice, warmUp: warmUp, inBank: function (n) { return !!bank().names[slug(n)]; } };
 })(this);
