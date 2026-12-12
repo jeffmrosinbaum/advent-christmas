@@ -217,12 +217,13 @@
       var teacherName = teacher === '__other' ? 'Other (' + R.gradeLabel(grade) + ')' : teacher;
       var dup = state.profiles.filter(function (p) { return p.first.toLowerCase() === first.toLowerCase() && p.lastInitial === initial && p.teacher === teacherName; })[0];
       if (dup) { openProfile(dup.id); return; }
-      var level = R.gradeToLevel(grade);
+      if (R.gradeToLevel(grade) === 'k1' && freeYoungerPlotForK1(state.profiles)) save();
+      var pick = pickStory(grade, state.profiles);   // story level may differ from the grade (sibling safeguard)
       var onList = R.filterStudents(ROSTER, teacherName, first).some(function (s) { return s.first.toLowerCase() === first.toLowerCase(); });
       var p = {
-        id: 'p' + Date.now().toString(36), teacher: teacherName, grade: grade, level: level,
+        id: 'p' + Date.now().toString(36), teacher: teacherName, grade: grade, level: pick.level,
         first: first, lastInitial: initial, verified: onList, gender: gender, sayAs: $('#sayAs').value.trim().slice(0, 30),
-        adventure: pickAdventure(level), created: new Date().toISOString(), days: {}, sessions: 0
+        adventure: pick.adventure, created: new Date().toISOString(), days: {}, sessions: 0
       };
       state.profiles.push(p); save();
       track(p, 'profile_created', { sayAs: p.sayAs ? 'yes' : '' });
@@ -254,17 +255,76 @@
     $('#sayAsEdit').focus();
   }
 
-  /* Siblings on one device get different adventures. */
-  function pickAdventure(level) {
-    var lv = STORIES[level]; if (!lv || !lv.adventures.length) return 1;
+  /* ----- Siblings on one device get different story PLOTS -----
+     Plot ids: k1 Adv N and grade2 Adv N are the same plot at different reading levels -> 'kp'+N.
+     grade34 Adv N -> 'up'+N.
+     Each profile stores its STORY level in p.level (what art/audio/stories use) and its real grade in p.grade. */
+  function plotId(level, adventure) {
+    if (level === 'k1' || level === 'grade2') return 'kp' + adventure;
+    if (level === 'grade34') return 'up' + adventure;
+    return level + ':' + adventure;
+  }
+  function readyPool(level) {
+    var lv = STORIES[level]; if (!lv || !lv.adventures.length) return [];
     var ready = (CFG.READY_ADVENTURES || {})[level];
-    var pool = lv.adventures.filter(function (a) { return !ready || ready.indexOf(a.number) >= 0; });
-    if (!pool.length) pool = lv.adventures;
-    var counts = {}; pool.forEach(function (a) { counts[a.number] = 0; });
-    state.profiles.forEach(function (p) { if (p.level === level && counts[p.adventure] != null) counts[p.adventure]++; });
-    var min = Math.min.apply(null, Object.keys(counts).map(function (k) { return counts[k]; }));
-    var options = Object.keys(counts).filter(function (k) { return counts[k] === min; }).map(Number);
-    return state.profiles.length ? options[0] : options[Math.floor(Math.random() * options.length)];
+    var pool = lv.adventures.filter(function (a) { return !ready || ready.indexOf(a.number) >= 0; }).map(function (a) { return a.number; });
+    if (!pool.length) pool = lv.adventures.map(function (a) { return a.number; });
+    return pool.sort(function (a, b) { return a - b; });
+  }
+  // A saved profile's story level: p.level if present (older saves always have it), else from the grade.
+  function storyLevel(p) { return p.level || R.gradeToLevel(p.grade); }
+  function plotCounts(profiles) {
+    var counts = {};
+    profiles.forEach(function (p) {
+      if (p.adventure == null) return;
+      var id = plotId(storyLevel(p), p.adventure); counts[id] = (counts[id] || 0) + 1;
+    });
+    return counts;
+  }
+  function pickFrom(cands, level, counts, random) {
+    // cands: adventure numbers at level. Least-used plot wins; ties -> lowest number, or random for the first reader on the device.
+    var use = function (n) { return counts[plotId(level, n)] || 0; };
+    var min = Math.min.apply(null, cands.map(use));
+    var opts = cands.filter(function (n) { return use(n) === min; });
+    return { level: level, adventure: random ? opts[Math.floor(Math.random() * opts.length)] : opts[0] };
+  }
+  // Returns {level: story level, adventure: N} for a new reader of grade, given the profiles already on this device.
+  function pickStory(grade, profiles) {
+    profiles = profiles || [];
+    var own = R.gradeToLevel(grade), counts = plotCounts(profiles), first = !profiles.length;
+    var free = function (level) { return readyPool(level).filter(function (n) { return !counts[plotId(level, n)]; }); };
+    var ownFree = own ? free(own) : [];
+    if (ownFree.length) return pickFrom(ownFree, own, counts, first);
+    if (own === 'grade2') {                       // younger plots taken -> 2nd grader moves up to a 3rd-4th story
+      var up = free('grade34'); if (up.length) return pickFrom(up, 'grade34', counts, false);
+    } else if (own === 'grade34') {               // 3rd-4th plots taken by siblings -> an unused 2nd grade plot
+      var down = free('grade2'); if (down.length) return pickFrom(down, 'grade2', counts, false);
+    }
+    // Nothing unused (K-1 never moves up): repeat the least-used plot at the child's own level.
+    var pool = own ? readyPool(own) : [];
+    if (!pool.length) return { level: own, adventure: 1 };
+    return pickFrom(pool, own, counts, first);
+  }
+
+  function hasStarted(p) {
+    for (var k in (p.days || {})) { var d = p.days[k]; if (d && (d.done || d.started || d.pos > 0 || (d.choices && Object.keys(d.choices).length))) return true; }
+    return false;
+  }
+  /* Order problem: a 2nd grader added BEFORE a younger sibling may hold the last younger plot
+     (e.g. 2nd, then K, then 1st). If a new K-1 reader finds no free younger plot, move one older
+     sibling who is reading a younger plot and has NOT started any day up to a free 3rd-4th plot. */
+  function freeYoungerPlotForK1(profiles) {
+    var counts = plotCounts(profiles);
+    if (readyPool('k1').some(function (n) { return !counts[plotId('k1', n)]; })) return null;
+    var upFree = readyPool('grade34').filter(function (n) { return !counts[plotId('grade34', n)]; });
+    if (!upFree.length) return null;
+    var mover = profiles.filter(function (p) {
+      var g = R.gradeToLevel(p.grade);
+      return (g === 'grade2' || g === 'grade34') && (storyLevel(p) === 'k1' || storyLevel(p) === 'grade2') && !hasStarted(p);
+    })[0];
+    if (!mover) return null;
+    mover.level = 'grade34'; mover.adventure = upFree[0];
+    return mover;
   }
 
   /* ----- Coming soon (3rd-4th) ----- */
@@ -595,7 +655,7 @@
   updateSyncBadge();
 
   // Test hooks (used by automated tests)
-  window.__CKA = { state: function () { return state; }, todayChicago: todayChicago };
+  window.__CKA = { state: function () { return state; }, todayChicago: todayChicago, pickStory: pickStory, plotId: plotId };
 
   showWho();
 })();

@@ -85,7 +85,7 @@
         if (it.name) {
           var oldStyle = !spliced || !it.c;   // old-style item (isolated name clip, no carrier context)
           if (oldStyle) steps.push({ gap: 0.06 });
-          steps.push({ nameKind: it.name, ctx: it.c || (it.name === 's' ? 'ms' : 'mc') });
+          steps.push({ nameKind: it.name, ctx: it.c || (it.name === 's' ? 'ms' : 'mc'), gd: it.gd || 0 });   // gd: per-join level trim in dB (set by the name-flow QA)
           if (oldStyle) steps.push({ gap: 0.07 });
         } else if (it.g) {
           steps.push({ gap: it.g });
@@ -150,8 +150,9 @@
     p.clips.forEach(function (c) {
       var src = ctx.createBufferSource(), g = ctx.createGain(), st = base + c.at, d = c.s.b.dur;
       src.buffer = c.s.b.buf; src.connect(g); g.connect(ctx.destination);
-      g.gain.setValueAtTime(0, st); g.gain.linearRampToValueAtTime(1, st + c.fi);
-      g.gain.setValueAtTime(1, Math.max(st + c.fi, st + d - c.fo)); g.gain.linearRampToValueAtTime(0, st + d);
+      var pk = c.s.gd ? Math.pow(10, c.s.gd / 20) : 1;   // level trim for this name (dB)
+      g.gain.setValueAtTime(0, st); g.gain.linearRampToValueAtTime(pk, st + c.fi);
+      g.gain.setValueAtTime(pk, Math.max(st + c.fi, st + d - c.fo)); g.gain.linearRampToValueAtTime(0, st + d);
       src.start(st, c.s.b.off, d);
       live.push({ src: src, g: g });
       dbg.schedule.push({ label: c.s.label, at: +(st - dbg.t0).toFixed(4), dur: +d.toFixed(4), fi: c.fi, fo: c.fo });
@@ -240,7 +241,7 @@
           if (!st.nameKind) return st;
           var r = res[st.nameKind + ':' + st.ctx];
           if (r.url) dbg.played.push('name:' + (r.how || 'clip') + ':' + st.ctx);
-          return r.url ? { url: r.url, isName: true, label: 'name:' + st.ctx } : { speak: r.speak };
+          return r.url ? { url: r.url, isName: true, label: 'name:' + st.ctx, gd: st.gd } : { speak: r.speak };
         });
         dbg.played = dbg.played.slice(-200);
         function html() { if (my !== token) return; playSteps(steps, my, function () { if (my !== token) return; stop(); my = token; fallback(); }); }

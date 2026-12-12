@@ -15,9 +15,9 @@
 (function (root) {
   'use strict';
   var BANK = null, kokoroP = null, mem = {}, shardP = {}, clipUrls = {};
-  var CTXS = ['mc', 'mf', 'ac', 'af', 'ms', 'as'];
+  var CTXS = ['mc', 'mf', 'ac', 'af', 'ms', 'as', 'pc'];   /* the bank's own list (NAME_BANK.ctx) wins, see bankClip */
   // if a name's clip for one context is missing, the nearest kind is used instead
-  var NEAR = { mc: ['mf', 'ac', 'af'], mf: ['mc', 'af', 'ac'], ac: ['af', 'mc', 'mf'], af: ['ac', 'mf', 'mc'], ms: ['as'], as: ['ms'] };
+  var NEAR = { mc: ['mf', 'ac', 'af'], mf: ['mc', 'af', 'ac'], ac: ['af', 'mc', 'mf'], af: ['ac', 'mf', 'mc'], ms: ['as'], as: ['ms'], pc: ['mc', 'ac', 'mf', 'af'] };
   function slug(s) { return String(s || '').toLowerCase().replace(/[^a-z]/g, ''); }
   function bank() {
     if (!BANK) {
@@ -42,14 +42,15 @@
   /* Promise of a blob: URL for the bank clip of `key` (slug) in context ctx (poss handled by the caller) */
   function bankClip(key, ctx) {
     var b = bank().v2, ent = b.names[key], sh = ent[0], pos = ent[1], sizes = b.sizes[sh];
+    var CL = b.ctx || CTXS, N = CL.length;   /* contexts per name, in the order the bank was packed */
     var tries = [ctx].concat(NEAR[ctx] || []), ci = -1;
-    for (var t = 0; t < tries.length; t++) { var c = CTXS.indexOf(tries[t]); if (c >= 0 && sizes[pos * 6 + c] > 0) { ci = c; break; } }
+    for (var t = 0; t < tries.length; t++) { var c = CL.indexOf(tries[t]); if (c >= 0 && sizes[pos * N + c] > 0) { ci = c; break; } }
     if (ci < 0) return Promise.reject(new Error('no clip'));
-    var ck = key + '.' + CTXS[ci];
+    var ck = key + '.' + CL[ci];
     if (clipUrls[ck]) return Promise.resolve(clipUrls[ck]);
-    var off = 0; for (var k = 0; k < pos * 6 + ci; k++) off += sizes[k];
+    var off = 0; for (var k = 0; k < pos * N + ci; k++) off += sizes[k];
     return fetchShard(sh).then(function (ab) {
-      var blob = new Blob([ab.slice(off, off + sizes[pos * 6 + ci])], { type: 'audio/mpeg' });
+      var blob = new Blob([ab.slice(off, off + sizes[pos * N + ci])], { type: 'audio/mpeg' });
       return (clipUrls[ck] = URL.createObjectURL(blob));
     });
   }
