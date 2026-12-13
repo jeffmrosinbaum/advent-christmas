@@ -54,6 +54,10 @@
       return (clipUrls[ck] = URL.createObjectURL(blob));
     });
   }
+  /* Text for the device voice only (the story pictures keep "Ms."): titles are said as words. */
+  function speechFix(t) {
+    return String(t == null ? '' : t).replace(/\bMs\./g, 'Miz').replace(/\bMrs\./g, 'Missus').replace(/\bMr\./g, 'Mister');
+  }
   function spokenText(name, sayAs) { return (sayAs && sayAs.trim()) || name; }
 
   function deviceVoice() {
@@ -64,7 +68,7 @@
   /* speak text with the device voice; calls done() when finished (or right away if no voice) */
   function speakDevice(text, done) {
     if (!(root.speechSynthesis && root.SpeechSynthesisUtterance)) { if (done) done(); return; }
-    var u = new SpeechSynthesisUtterance(text), v = deviceVoice();
+    var u = new SpeechSynthesisUtterance(speechFix(text)), v = deviceVoice();
     u.rate = 0.9; u.pitch = 1.08; if (v) u.voice = v;
     var fired = false; function fin() { if (!fired) { fired = true; if (done) done(); } }
     u.onend = fin; u.onerror = fin;
@@ -145,5 +149,5 @@
       else { speakDevice(r.speak, function () { if (done) done(r.how); }); }
     });
   }
-  root.NameVoice = { resolve: resolve, preview: preview, speakDevice: speakDevice, warmUp: warmUp, inBank: function (n) { return !!bank().names[slug(n)]; } };
+  root.NameVoice = { speechFix: speechFix, resolve: resolve, preview: preview, speakDevice: speakDevice, warmUp: warmUp, inBank: function (n) { return !!bank().names[slug(n)]; } };
 })(this);
