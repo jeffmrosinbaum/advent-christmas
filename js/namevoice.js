@@ -56,7 +56,7 @@
   }
   /* Text for the device voice only (the story pictures keep "Ms."): titles are said as words. */
   function speechFix(t) {
-    return String(t == null ? '' : t).replace(/\bMs\./g, 'Miz').replace(/\bMrs\./g, 'Missus').replace(/\bMr\./g, 'Mister');
+    return String(t == null ? '' : t).replace(/\bMs\./g, 'Miz').replace(/\bMrs\./g, 'Missus').replace(/\bMr\./g, 'Mister').replace(/\blives\b/g, 'livs')
   }
   function spokenText(name, sayAs) { return (sayAs && sayAs.trim()) || name; }
 
